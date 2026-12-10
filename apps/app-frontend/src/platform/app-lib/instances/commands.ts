@@ -13,3 +13,7 @@ export function getLinkedModpackContentCounts(
 ): Promise<LinkedModpackContentCounts> {
 	return invoke('plugin:instance|instance_get_linked_modpack_content_counts', { instanceId })
 }
+
+export function checkFilesOnModrinth(projectPaths: string[]): Promise<(boolean | null)[]> {
+	return invoke('plugin:instance|instance_check_files_on_modrinth', { projectPaths })
+}

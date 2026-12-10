@@ -761,6 +761,9 @@
   "app.instance.mods.freeze-content": {
     "message": "Freeze version"
   },
+  "app.instance.mods.importing-files": {
+    "message": "{count, plural, one {Importing # file…} other {Importing # files…}}"
+  },
   "app.instance.mods.locked-content": {
     "message": "Content in locked instances cannot be changed."
   },

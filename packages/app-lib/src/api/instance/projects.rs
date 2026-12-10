@@ -6,10 +6,14 @@ use crate::state::{
 };
 use crate::util::fetch;
 use anyhow::bail;
+use futures::{StreamExt, stream};
 use modrinth_content_management::{
     ContentType, ResolutionPreferences, ResolveContentPlan,
 };
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+const FILE_HASH_CONCURRENCY: usize = 8;
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 pub struct InstallProjectWithDependenciesRequest {
@@ -226,19 +230,40 @@ pub async fn add_project_from_path(
     Ok(project_path)
 }
 
-#[tracing::instrument]
-pub async fn is_file_on_modrinth(path: &Path) -> crate::Result<bool> {
+/// Returns recognition results in path order, with `None` for files that could not be hashed
+#[tracing::instrument(skip(paths), fields(file_count = paths.len()))]
+pub async fn check_files_on_modrinth(
+    paths: Vec<PathBuf>,
+) -> crate::Result<Vec<Option<bool>>> {
     let state = State::get().await?;
-    let (_, hash) = fetch::sha1_file_async(path).await?;
+    let hashes = stream::iter(paths)
+        .map(|path| async move {
+            fetch::sha1_file_async(&path)
+                .await
+                .ok()
+                .map(|(_, hash)| hash)
+        })
+        .buffered(FILE_HASH_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+    let hash_refs = hashes
+        .iter()
+        .filter_map(Option::as_deref)
+        .collect::<Vec<_>>();
     let files = CachedEntry::get_file_many(
-        &[&hash],
+        &hash_refs,
         Some(CacheBehaviour::Bypass),
         &state.pool,
         &state.api_semaphore,
     )
     .await?;
+    let recognized: HashSet<_> =
+        files.into_iter().map(|file| file.hash).collect();
 
-    Ok(!files.is_empty())
+    Ok(hashes
+        .into_iter()
+        .map(|hash| hash.map(|hash| recognized.contains(&hash)))
+        .collect())
 }
 
 #[tracing::instrument]

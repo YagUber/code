@@ -106,6 +106,7 @@ import {
 	dedupeManagedContentItems,
 	defineMessages,
 	injectNotificationManager,
+	injectPopupNotificationManager,
 	type ManagedContentData,
 	ManagedContentModal,
 	type ManagedContentModalState,
@@ -144,7 +145,6 @@ import {
 	get_linked_modpack_content,
 	get_shared_instance_publish_preview,
 	getInstanceIconUrl,
-	is_file_on_modrinth,
 	remove_project,
 	set_project_locked,
 	switch_project_version_with_dependencies,
@@ -157,6 +157,7 @@ import { get as getSettings, set as setSettings } from '@/helpers/settings'
 import { set_synced_pack_enabled, syncedPackKeys } from '@/helpers/synced-packs'
 import type { CacheBehaviour } from '@/helpers/types'
 import { highlightModInInstance } from '@/helpers/utils.js'
+import { checkFilesOnModrinth } from '@/platform/app-lib/instances/commands'
 import { injectContentInstall } from '@/providers/content-install'
 
 import { injectInstancePage } from '../instance-context'
@@ -179,6 +180,10 @@ const messages = defineMessages({
 	shareText: {
 		id: 'app.instance.mods.share-text',
 		defaultMessage: "Check out the projects I'm using in my modpack!",
+	},
+	importingFiles: {
+		id: 'app.instance.mods.importing-files',
+		defaultMessage: '{count, plural, one {Importing # file…} other {Importing # files…}}',
 	},
 	successfullyUploaded: {
 		id: 'app.instance.mods.successfully-uploaded',
@@ -221,6 +226,7 @@ function contentOwnerLink(owner: ContentOwner): NonNullable<ContentOwner['link']
 
 const { formatMessage } = useVIntl()
 const { handleError, addNotification } = injectNotificationManager()
+const popupNotificationManager = injectPopupNotificationManager()
 const { installingItems, installRevisionByInstance, installFailureRevisionByInstance } =
 	injectContentInstall()
 const router = useRouter()
@@ -364,7 +370,7 @@ const pendingManagedContentDisableItems = ref<ContentItem[]>([])
 const unknownFileWarningModal = ref<InstanceType<typeof UnknownFileWarningModal> | null>()
 const unknownFileName = ref('')
 let resolveUnknownFileConfirmation: ((confirmed: boolean) => void) | null = null
-let isInstallingFiles = false
+let importToastId: string | number | undefined
 
 const modpackContentEnabled = computed(
 	() =>
@@ -752,35 +758,37 @@ async function handleUploadFiles() {
 }
 
 async function installFilesFromPaths(paths: string[]) {
-	if (isInstallingFiles) return
-	isInstallingFiles = true
+	if (isUnmounted || importToastId !== undefined || !instance.value || paths.length === 0) return
+	importToastId = popupNotificationManager.addPopupNotification({
+		contentType: 'standard',
+		type: 'info',
+		title: formatMessage(messages.importingFiles, { count: paths.length }),
+		autoCloseMs: null,
+	}).id
 	try {
 		await addFilesFromPaths(paths)
 	} finally {
-		isInstallingFiles = false
+		clearImportToast()
 	}
 }
 
+function clearImportToast() {
+	if (importToastId === undefined) return
+	popupNotificationManager.removeNotification(importToastId)
+	importToastId = undefined
+}
+
 async function addFilesFromPaths(paths: string[]) {
-	if (!instance.value || paths.length === 0) return
 	const selectedFiles = paths.map((path) => ({
 		path,
 		filename: path.split(/[\\/]/).pop() ?? path,
 	}))
 
-	const fileRecognition = await Promise.all(
-		selectedFiles.map(async ({ path }) => {
-			try {
-				return await is_file_on_modrinth(path)
-			} catch {
-				return true
-			}
-		}),
-	)
+	const fileRecognition = await checkFilesOnModrinth(paths).catch(() => null)
 
 	const confirmedFiles: Array<{ path: string; filename: string }> = []
 	for (const [index, { path, filename }] of selectedFiles.entries()) {
-		if (!fileRecognition[index] && !(await confirmUnknownFileInstallation(filename))) {
+		if (fileRecognition?.[index] === false && !(await confirmUnknownFileInstallation(filename))) {
 			continue
 		}
 		confirmedFiles.push({ path, filename })
@@ -1915,6 +1923,7 @@ watch(
 
 onUnmounted(() => {
 	isUnmounted = true
+	clearImportToast()
 	removeBeforeEach()
 	unlistenDragDrop?.()
 })

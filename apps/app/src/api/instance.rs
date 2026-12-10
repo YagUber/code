@@ -99,7 +99,7 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             instance_install_project_with_dependencies,
             instance_switch_project_version_with_dependencies,
             instance_add_project_from_path,
-            instance_is_file_on_modrinth,
+            instance_check_files_on_modrinth,
             instance_toggle_disable_project,
             instance_set_project_locked,
             instance_remove_project,
@@ -1263,8 +1263,10 @@ pub async fn instance_add_project_from_path(
 }
 
 #[tauri::command]
-pub async fn instance_is_file_on_modrinth(project_path: &Path) -> Result<bool> {
-    Ok(theseus::instance::is_file_on_modrinth(project_path).await?)
+pub async fn instance_check_files_on_modrinth(
+    project_paths: Vec<PathBuf>,
+) -> Result<Vec<Option<bool>>> {
+    Ok(theseus::instance::check_files_on_modrinth(project_paths).await?)
 }
 
 #[tauri::command]
